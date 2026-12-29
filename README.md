@@ -1,65 +1,74 @@
 # Migaku Word Exporter
 
-A lightweight browser userscript that exports your known vocabulary from the [Migaku Word Browser](https://study.migaku.com/word-browser) to a plain text file.
+A lightweight, unofficial browser userscript that exports the filtered vocabulary in your [Migaku Word Browser](https://study.migaku.com/word-browser) to a plain UTF-8 text file.
 
-Useful for tracking vocabulary growth, analysing your known words, and using your vocabulary list with other language-learning tools.
+Use it to track vocabulary growth, compare word lists over time or analyse your vocabulary with other tools. Japanese is the original target language; other languages are experimental.
+
+## Preview
+
+*Illustrative UI mockup with fictional example data; the surrounding vocabulary page is not a live Migaku screenshot.*
+
+![Migaku Word Exporter mockup showing selected Known filter, expected count, verified count and vocabulary preview](./word-exporter-mockup.png)
 
 ## Features
 
-- Adds an **Export Known Words** button to the Migaku Word Browser.
-- Automatically scrolls through the word list to collect entries beyond those initially visible.
-- Removes duplicate entries and sorts the exported vocabulary.
-- Downloads a UTF-8 text file with one word per line.
-- Includes the export date in the filename so you can track progress over time.
-- Restores your previous scroll position after exporting.
-- Only displays the export button on the Word Browser page.
+- Adds an **Export Known Words** button only on the Word Browser page.
+- Collects dynamically rendered rows by scrolling through the list, rather than exporting only the first visible rows.
+- Shows the number of unique words collected, with cancellation and an optional expected-count check.
+- Previews the collected vocabulary and warns when the export is unverified.
+- Removes duplicates and sorts the list using the chosen language.
+- Includes the language code and local export date in the filename.
+- Restores your original scroll position when the scan ends.
+- No account, external JavaScript dependencies or exporter backend.
+
+## Requirements
+
+- A desktop browser with [Violentmonkey](https://violentmonkey.github.io/).
+- A Migaku account with access to the [Word Browser](https://study.migaku.com/word-browser).
+- Permission for Violentmonkey to run the userscript on `study.migaku.com`.
+
+The Migaku video-learning browser extension is not required by this exporter itself; the Word Browser must be accessible in your signed-in session.
 
 ## Installation
 
-### Requirements
+**[Install Migaku Word Exporter in Violentmonkey](https://raw.githubusercontent.com/TomBeckett/migaku-word-exporter/main/migaku-word-exporter.user.js)**
 
-- A desktop browser that supports both the [Migaku browser extension](https://migaku.com/) and [Violentmonkey](https://violentmonkey.github.io/).
-- An active Migaku account with access to the [Word Browser](https://study.migaku.com/word-browser).
-- Violentmonkey installed and permitted to run userscripts on the [Word Browser](https://study.migaku.com/word-browser).
+1. Install Violentmonkey for your browser if needed.
+2. Click the installation link, review the userscript, then confirm installation when prompted.
+3. Refresh the Migaku Word Browser.
 
-### Install from GitHub
-
-1. Install [Violentmonkey](https://violentmonkey.github.io/) if you do not already have it.
-2. Install Migaku and ensure it is working in your browser.
-3. Open [`index.js`](./index.js) in this repository.
-4. Click **Raw** to open the userscript source directly.
-5. Open or refresh the [Word Browser](https://study.migaku.com/word-browser) to see the button.
-
-A small timer should appear near the top-right of the video.
+The same URL is used for automatic script updates.
 
 ### Manual installation
 
-If opening the raw file does not trigger the installation prompt:
+If the direct link does not open the installer:
 
-1. Open [`index.js`](./index.js) and copy the entire source, including its metadata block at the top.
-2. Open the Violentmonkey menu and create a new script using the **+** button.
-3. Replace the generated template with the copied source.
-4. Save the script (`Ctrl+S` or `Cmd+S`) and ensure it is enabled.
-5. Open or refresh the [Word Browser](https://study.migaku.com/word-browser) to see the button.
+1. Open [`migaku-word-exporter.user.js`](./migaku-word-exporter.user.js).
+2. Copy the entire source, including the `// ==UserScript==` metadata block.
+3. Open the Violentmonkey dashboard and create a new script.
+4. Replace the template with the copied code, save, and enable the script.
+5. Refresh the Word Browser.
 
-If updating an existing installation, edit that script rather than installing a second copy. Export a JSON backup before updating.
+If updating an existing installation, update the existing script instead of running two copies.
 
 ## Usage
 
-1. Sign in to [Migaku](https://study.migaku.com/word-browser).
-2. Open the **Word Browser**.
-3. Select your target language and the **Known** word status filter.
-4. Click **Export Known Words**.
-5. Wait for the script to finish scrolling through the list and download the text file.
+1. Sign in and open the [Word Browser](https://study.migaku.com/word-browser).
+2. Select your target language and set the word status to **Known**.
+3. Click **Export Known Words** near the bottom-right of the page.
+4. Enter your language code (for Japanese, use `ja`). Optionally enter the expected known-word count displayed in Migaku.
+5. Confirm you have selected the correct language and Known filter, then click **Start export**.
+6. Keep the page and filters unchanged while the script scrolls through the list.
+7. Review the extracted count and preview, then click **Download text file** or **Download unverified list**.
 
-Keep the Word Browser open until the export completes. The script exports the word list shown by the selected filters, so make sure **Known** is selected before starting.
+The exporter looks for a selected Known control when it has accessible markup. If it cannot find one, it relies on your explicit confirmation; it cannot securely infer every Migaku filter configuration. The script operates on the list currently displayed in your browser.
 
 ## Export format
 
-Example filename:
+Example filename for a count-matched Japanese export:
 
 ```text
-migaku-known-2026-12-29.txt
+migaku-known-ja-2026-12-29.txt
 ```
 
 Example contents:
@@ -71,33 +80,53 @@ Example contents:
 飲む
 ```
 
-The file contains plain text vocabulary entries, one per line, without duplicates. You can open it in any text editor, compare exports over time, or import it into other tools that accept word lists.
+The export is UTF-8, one unique word per line. Exports that have no expected count, differ from the expected count or stop before reaching the end use an `-unverified.txt` suffix. You decide whether to download an unverified export.
+
+A count match is a useful check, not a guarantee that every word was correctly extracted. Compare the preview and file with the Word Browser, especially for languages other than Japanese. Some Migaku counts may include duplicates that are removed from the text file.
 
 ## Privacy
 
-The exporter operates on the word list displayed in your own signed-in Migaku session. The output is downloaded to your device as a text file. No separate exporter account is required. Only export vocabulary from an account you are authorised to access.
+The script reads the rendered word list in your own signed-in Word Browser. It downloads the resulting text file to your device without submitting it to a separate exporter service. It does not read credentials or use Migaku's private API. Only export vocabulary you are authorised to access. Be mindful of the contents of word lists before sharing them publicly.
 
 ## Troubleshooting
 
 | Issue | What to check |
 | --- | --- |
-| The export button is missing | Ensure the userscript is enabled in Violentmonkey, open the Word Browser directly, then refresh the page. |
-| The export contains the wrong words | Check that the correct language and **Known** filter are selected. |
-| The export contains only a small number of words | Make sure the list has finished loading. Compare the export with the Word Browser's total; changes to Migaku's scrolling or pagination may result in an incomplete export. |
-| No file is downloaded | Check your browser's download permissions and downloads list. |
+| Export button missing | Ensure the script is enabled, open the Word Browser directly and refresh. |
+| No word list found | Wait for the Word Browser to load and select a vocabulary filter. Migaku may have changed its list markup. |
+| Wrong words or language | Select Known and the intended language. Enter the correct language code and check the preview. |
+| Only a small number of words collected | Compare the count against Migaku, retry with the correct filter, and report the issue if scrolling fails. |
+| Count marked unverified | The expected count was missing, differed, or the scan stopped early. Review the file rather than treating it as a complete backup. |
+| Scan takes too long | Cancel the scan. Very large lists may take several minutes. |
+| File does not download | Check the browser's downloads list and download permissions. |
+
+## Testing
+
+Run the dependency-free synthetic tests with Node.js 20 or later:
+
+```sh
+node --check migaku-word-exporter.user.js
+node test.cjs
+```
+
+The tests simulate a virtual list with 30 visible rows, a larger list of 120 words, duplicate and inactive rows, cancellation, count mismatches and lazy loading. They also test representative Japanese, Korean and Latin text extraction. Live Migaku layout compatibility and non-Japanese extraction still require verification.
 
 ## Limitations
 
-- This is an unofficial userscript and relies on the structure of the Migaku Word Browser. Changes to Migaku's interface may break it.
-- Migaku renders long lists dynamically rather than displaying every word at once. The exporter attempts to collect all entries by scrolling, but completeness is not guaranteed; compare the result with the known-word count shown in Migaku.
-- Exports reflect the current Word Browser filters. They are not a full backup of your Migaku account, flashcards, or review history.
+- This is an unofficial DOM-based integration, not an official Migaku API. Changes to the Word Browser or virtual scrolling may break it.
+- Japanese retains the original script's extraction method. Other languages use explicit headword markup when available or a first-text-line fallback, and are experimental.
+- Count matching does not prove that every entry is correct or complete. A stalled or incomplete scan will not be labelled count-matched.
+- Scans are cancellable and bounded to avoid running indefinitely. Navigation or a detectable filter/list change stops the scan.
+- Exports are vocabulary lists, not a full backup of your Migaku account, cards or review history.
+
+## Related project
+
+[**Migaku Immersion Tracker**](https://github.com/TomBeckett/migaku-immersion-tracker) tracks time spent watching and studying with active Migaku controls against a configurable goal.
 
 ## Issues and contributions
 
-Bug reports and suggestions are welcome through [GitHub Issues](https://github.com/TomBeckett/migaku-word-exporter/issues).
+Bug reports and suggestions are welcome through [GitHub Issues](https://github.com/TomBeckett/migaku-word-exporter/issues). Include browser and userscript versions, the expected and actual exported word counts and a description of the problem. Avoid posting private vocabulary lists.
 
-Include your browser, userscript version, expected word count, actual exported word count and any relevant error messages when reporting an issue. Avoid including private vocabulary data unless necessary.
-
-## Disclaimer
+See [CHANGELOG.md](./CHANGELOG.md) for version history. Distributed under the [MIT License](./LICENSE).
 
 This project is independent of Migaku and is not affiliated with, endorsed by, or supported by Migaku.

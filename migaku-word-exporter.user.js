@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Word Exporter
 // @namespace    migaku-export
-// @version      1.3.2
+// @version      1.3.3
 // @description  Export your filtered Migaku Word Browser vocabulary to a local UTF-8 text file.
 // @match        https://study.migaku.com/*
 // @run-at       document-idle
@@ -24,6 +24,79 @@
     const hasLetter = /\p{L}/u;
     const statusLabel = /^(?:known|unknown|learning|new|ignored|unseen|not known|seen|all|select|details)$/i;
     const validLanguage = value => /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i.test(value);
+
+    // The selected Word Browser language is displayed as a flag whose
+    // title is a language name, not a language code. Use an explicit alias
+    // table; never infer a language from the flag artwork or vocabulary.
+    const languageAliases = {
+        ja: ['Japanese', '日本語'],
+        ko: ['Korean', '한국어', '조선말'],
+        zh: ['Chinese', 'Mandarin', 'Mandarin Chinese', '中文', '普通话', '普通話'],
+        'zh-Hans': ['Simplified Chinese', 'Chinese (Simplified)', '简体中文'],
+        'zh-Hant': ['Traditional Chinese', 'Chinese (Traditional)', '繁體中文'],
+        yue: ['Cantonese', 'Cantonese Chinese', '粵語', '粤语'],
+        en: ['English'],
+        es: ['Spanish', 'Castilian', 'Español'],
+        fr: ['French', 'Français'],
+        de: ['German', 'Deutsch'],
+        it: ['Italian', 'Italiano'],
+        pt: ['Portuguese', 'Português'],
+        'pt-BR': ['Brazilian Portuguese', 'Portuguese (Brazil)', 'Português (Brasil)'],
+        'pt-PT': ['European Portuguese', 'Portuguese (Portugal)', 'Português (Portugal)'],
+        ru: ['Russian', 'Русский'],
+        vi: ['Vietnamese', 'Tiếng Việt'],
+        th: ['Thai', 'ไทย', 'ภาษาไทย'],
+        nl: ['Dutch', 'Nederlands'],
+        id: ['Indonesian', 'Bahasa Indonesia'],
+        ms: ['Malay', 'Bahasa Melayu'],
+        ar: ['Arabic', 'العربية'],
+        tr: ['Turkish', 'Türkçe'],
+        pl: ['Polish', 'Polski'],
+        sv: ['Swedish', 'Svenska'],
+        no: ['Norwegian', 'Norsk'],
+        nb: ['Norwegian Bokmål', 'Bokmål'],
+        da: ['Danish', 'Dansk'],
+        fi: ['Finnish', 'Suomi'],
+        el: ['Greek', 'Ελληνικά'],
+        cs: ['Czech', 'Čeština'],
+        uk: ['Ukrainian', 'Українська'],
+        he: ['Hebrew', 'עברית'],
+        hi: ['Hindi', 'हिन्दी', 'हिंदी'],
+        fa: ['Persian', 'Farsi', 'فارسی'],
+        ro: ['Romanian', 'Română'],
+        hu: ['Hungarian', 'Magyar'],
+        fil: ['Filipino'],
+        tl: ['Tagalog'],
+        ca: ['Catalan', 'Català']
+    };
+    const normalizeLanguageLabel = value => String(value ?? '').normalize('NFKC')
+        .trim().replace(/\s+/g, ' ').toLowerCase();
+    const languageCodes = new Map(Object.entries(languageAliases).flatMap(([code, names]) =>
+        [...names, code].map(name => [normalizeLanguageLabel(name), code])));
+
+    function languageCodeFromLabel(label) {
+        return languageCodes.get(normalizeLanguageLabel(label)) ?? null;
+    }
+
+    function detectedMigakuLanguage(root = document) {
+        const flags = root.querySelectorAll('.WordBrowserSummary__flag');
+        if (flags.length !== 1) return null;
+        const titles = [
+            ...[...flags[0].querySelectorAll('.UiSvg[title]')].map(el => el.getAttribute('title')),
+            ...[...flags[0].querySelectorAll('svg title')].map(el => el.textContent)
+        ].filter(title => normalizeLanguageLabel(title));
+        if (!titles.length) return null;
+        const codes = new Set(titles.map(languageCodeFromLabel));
+        return codes.size === 1 && !codes.has(null) ? [...codes][0] : null;
+    }
+
+    function nextLanguageValue(currentValue, manuallyEdited, detectedCode) {
+        return manuallyEdited ? currentValue : (detectedCode ?? '');
+    }
+
+    function languageSelectionStillValid(initialCode, currentCode) {
+        return initialCode === null || initialCode === currentCode;
+    }
 
     function textWord(value, language) {
         const lines = String(value || '').split('\n').map(line => line.trim())
@@ -250,8 +323,8 @@
         .good {color:#21764c}
         pre {background:#f6f5fa;border-radius:7px;padding:10px;overflow:auto;font-size:13px;white-space:pre-wrap;margin:10px 0 0}
         small {color:#6b6878;font-size:12px;font-weight:400}
-        .count-source {display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:-5px}
-        .count-source button {font-size:12px;min-height:24px;padding:3px 6px;background:transparent;color:var(--accent-2,#6759d1);white-space:nowrap}
+        .field-source {display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:-5px}
+        .field-source button {font-size:12px;min-height:24px;padding:3px 6px;background:transparent;color:var(--accent-2,#6759d1);white-space:nowrap}
     `;
     shadow.append(style);
     const launcher = document.createElement('button');
@@ -265,10 +338,11 @@
     panel.innerHTML = `
         <div class="row"><h2>Export Known Words</h2><button id="close" class="secondary" type="button" aria-label="Close">×</button></div>
         <p>Choose the Known filter in Migaku before exporting. Keep this page and its filters unchanged until the scan finishes.</p>
-        <label>Language code<input id="language" type="text" value="ja" maxlength="24" placeholder="ja, ko, es, zh-Hans"></label>
-        <small>Japanese uses the original extraction method. Other languages are experimental; check the preview.</small>
+        <label>Language code<input id="language" type="text" maxlength="24" placeholder="ja, ko, es, zh-Hans" aria-describedby="languageHint"></label>
+        <div class="field-source"><small id="languageHint" aria-live="polite"></small><button id="useMigakuLanguage" type="button" hidden>Use Migaku language</button></div>
+        <small>Non-Japanese extraction is experimental; check the preview.</small>
         <label>Expected word count <small>(optional)</small><input id="expected" type="number" min="0" max="1000000" step="1" placeholder="Known count shown by Migaku" aria-describedby="expectedHint"></label>
-        <div class="count-source"><small id="expectedHint" aria-live="polite"></small><button id="useMigakuCount" type="button" hidden>Use Migaku count</button></div>
+        <div class="field-source"><small id="expectedHint" aria-live="polite"></small><button id="useMigakuCount" type="button" hidden>Use Migaku count</button></div>
         <label class="check"><input id="confirmed" type="checkbox"><span>I selected the correct language and Known filter.</span></label>
         <div class="actions"><button id="start" type="button" class="primary">Start export</button><button id="cancel" type="button" class="secondary" hidden>Cancel scan</button></div>
         <div id="status" class="status" role="status" aria-live="polite"></div>
@@ -277,8 +351,9 @@
     `;
     shadow.append(panel, launcher);
     const $ = id => shadow.getElementById(id);
-    let scanning = false, cancelRequested = false, result = null, selectedLanguage = 'ja';
+    let scanning = false, cancelRequested = false, result = null, selectedLanguage = '';
     let lastKnownState, expectedManuallyEdited = false;
+    let lastDetectedLanguage, languageManuallyEdited = false;
 
     function showStatus(message, kind = '') {
         $('status').textContent = message;
@@ -286,10 +361,45 @@
     }
     function showFilterStatus(state) {
         lastKnownState = state;
-        if (state === true) showStatus('Known-only filter detected. Confirm the language below.', 'good');
+        if (state === true) showStatus('Known-only filter detected. Confirm the language and start the export.', 'good');
         else if (state === false) showStatus('Select only Known in Migaku’s Filter menu. Clear Unknown, Learning and Ignored.', 'warning');
         else showStatus('Known filter could not be verified automatically. Confirm it before exporting.', 'warning');
     }
+    function syncLanguage() {
+        const detected = detectedMigakuLanguage();
+        // A change in the selected language invalidates the previous
+        // confirmation and any previous export preview.
+        if (lastDetectedLanguage !== undefined && detected !== lastDetectedLanguage) {
+            $('confirmed').checked = false;
+            if (result) clearResult();
+        }
+        lastDetectedLanguage = detected;
+        const field = $('language');
+        const nextValue = nextLanguageValue(field.value, languageManuallyEdited, detected);
+        if (nextValue !== field.value) field.value = nextValue;
+
+        const hint = detected === null
+            ? 'Migaku language could not be detected. Enter or confirm the code manually.'
+            : languageManuallyEdited
+                ? 'Manual code. Migaku shows ' + detected + '.'
+                : 'Auto-detected from Migaku (' + detected + ').';
+        if ($('languageHint').textContent !== hint) $('languageHint').textContent = hint;
+        $('useMigakuLanguage').hidden = !languageManuallyEdited || detected === null;
+        return detected;
+    }
+    $('language').addEventListener('input', () => {
+        languageManuallyEdited = true;
+        $('confirmed').checked = false;
+        if (result) clearResult();
+        syncLanguage();
+    });
+    $('useMigakuLanguage').onclick = () => {
+        languageManuallyEdited = false;
+        $('confirmed').checked = false;
+        if (result) clearResult();
+        syncLanguage();
+    };
+
     function syncExpectedCount() {
         const count = knownWordCount();
         const extraFilters = additionalFiltersDetected();
@@ -334,6 +444,7 @@
     launcher.onclick = () => {
         if (!panel.hidden) { closePanel(); return; }
         panel.hidden = false; launcher.setAttribute('aria-expanded','true');
+        syncLanguage();
         if (!result) {
             showFilterStatus(knownFilterState());
             syncExpectedCount();
@@ -348,18 +459,22 @@
     function syncPage() {
         if (isWordBrowser() && document.body) {
             if (!host.isConnected) document.body.append(host);
-            if (!panel.hidden && !scanning && !result) {
-                const state = knownFilterState();
-                syncExpectedCount();
-                if (state !== lastKnownState) {
-                    $('confirmed').checked = false;
-                    showFilterStatus(state);
+            if (!panel.hidden && !scanning) {
+                syncLanguage();
+                if (!result) {
+                    const state = knownFilterState();
+                    syncExpectedCount();
+                    if (state !== lastKnownState) {
+                        $('confirmed').checked = false;
+                        showFilterStatus(state);
+                    }
                 }
             }
         } else {
             cancelRequested = true; panel.hidden = true; launcher.setAttribute('aria-expanded','false');
             $('confirmed').checked = false;
             expectedManuallyEdited = false; $('expected').value = '';
+            languageManuallyEdited = false; lastDetectedLanguage = undefined; $('language').value = '';
             clearResult(); host.remove();
         }
     }
@@ -368,6 +483,7 @@
     $('start').onclick = async () => {
         if (scanning || !isWordBrowser()) return;
         clearResult();
+        const initialLanguage = syncLanguage();
         const initialKnown = knownFilterState();
         if (initialKnown === false) {
             $('confirmed').checked = false;
@@ -390,9 +506,10 @@
         if (!scroller || scroller.clientHeight < 1) return showStatus('No scrollable word list found.', 'warning');
         const route = location.href;
         const stillValid = () => isWordBrowser() && location.href === route &&
-            document.contains(wrapper) && knownFilterStillValid(initialKnown, knownFilterState());
+            document.contains(wrapper) && knownFilterStillValid(initialKnown, knownFilterState()) &&
+            languageSelectionStillValid(initialLanguage, detectedMigakuLanguage());
         scanning = true; cancelRequested = false; selectedLanguage = language;
-        for (const id of ['start','language','expected','confirmed','useMigakuCount']) $(id).disabled = true;
+        for (const id of ['start','language','expected','confirmed','useMigakuCount','useMigakuLanguage']) $(id).disabled = true;
         $('cancel').hidden = false; launcher.textContent = 'Exporting…';
         try {
             result = await collectWords({wrapper, scroller, language, expected, stillValid,
@@ -414,7 +531,7 @@
             clearResult(); showStatus('Export failed: ' + error.message, 'warning');
         } finally {
             scanning = false; $('cancel').hidden = true; launcher.textContent = 'Export Known Words';
-            for (const id of ['start','language','expected','confirmed','useMigakuCount']) $(id).disabled = false;
+            for (const id of ['start','language','expected','confirmed','useMigakuCount','useMigakuLanguage']) $(id).disabled = false;
             $('confirmed').checked = false;
         }
     };

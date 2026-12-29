@@ -18,7 +18,7 @@ const sandbox = {
 };
 vm.createContext(sandbox);
 vm.runInContext(source.replace(marker,
-  '    globalThis.testApi={wordFromRow,textWord,findScroller,collectWords,sortWords,validLanguage,localDate,knownFilterState,knownFilterStillValid,parseDisplayedCount,knownWordCount,additionalFiltersDetected,suggestedExpectedCount,nextExpectedValue}; return;\n'+marker),sandbox);
+  '    globalThis.testApi={wordFromRow,textWord,findScroller,collectWords,sortWords,validLanguage,localDate,knownFilterState,knownFilterStillValid,parseDisplayedCount,knownWordCount,additionalFiltersDetected,suggestedExpectedCount,nextExpectedValue,languageCodeFromLabel,detectedMigakuLanguage,nextLanguageValue,languageSelectionStillValid}; return;\n'+marker),sandbox);
 const api=sandbox.testApi;
 const values=x=>Array.from(x);
 
@@ -53,6 +53,23 @@ function knownSummaryFixture(groups) {
       assert.equal(query,'h3');
       return group.map(textContent=>({textContent}));
     }}));
+  }};
+}
+
+// The actual Word Browser summary's language flag exposes the label through
+// the UiSvg title attribute and an SVG title child.
+function languageFlagFixture(groups) {
+  return {querySelectorAll:selector=>{
+    assert.equal(selector,'.WordBrowserSummary__flag');
+    return groups.map(({attributeTitles=[],svgTitles=[]})=>({
+      querySelectorAll:query=>{
+        if (query==='.UiSvg[title]') return attributeTitles.map(label=>({
+          getAttribute:key=>{assert.equal(key,'title');return label;}
+        }));
+        assert.equal(query,'svg title');
+        return svgTitles.map(textContent=>({textContent}));
+      }
+    }));
   }};
 }
 
@@ -168,6 +185,41 @@ async function scan(words,expected,options={}){
   assert.equal(api.nextExpectedValue('77',true,null),'77');
   assert.equal(api.nextExpectedValue('77',false,1234),'1234');
   console.log('PASS: automatic count updates, manual edits and deliberate blank values preserved, reset restores current Migaku count');
+
+  for (const [label,code] of [
+    ['Japanese','ja'],[' 日本語 ','ja'],['한국어','ko'],['Chinese','zh'],['Mandarin   Chinese','zh'],
+    ['Chinese (Simplified)','zh-Hans'],['繁體中文','zh-Hant'],['Cantonese','yue'],['Español','es'],
+    ['English','en'],['Deutsch','de'],['Vietnamese','vi'],['Brazilian Portuguese','pt-BR'],
+    ['pt-pt','pt-PT'],['Thai','th']
+  ]) assert.equal(api.languageCodeFromLabel(label),code);
+  for (const label of ['Japan','flag','not a language','abc','',null]) assert.equal(api.languageCodeFromLabel(label),null);
+  console.log('PASS: recognised language labels and codes map accurately, while arbitrary labels are not guessed');
+
+  assert.equal(api.detectedMigakuLanguage(languageFlagFixture([{attributeTitles:['Japanese'],svgTitles:['Japanese']}])),'ja');
+  assert.equal(api.detectedMigakuLanguage(languageFlagFixture([{attributeTitles:['Japanese'],svgTitles:['日本語']}])),'ja');
+  assert.equal(api.detectedMigakuLanguage(languageFlagFixture([{attributeTitles:['Korean']}])),'ko');
+  assert.equal(api.detectedMigakuLanguage(languageFlagFixture([{svgTitles:['French']}])),'fr');
+  for (const groups of [[],[{}],[{attributeTitles:['Made-up Language']}],
+    [{attributeTitles:['Japanese'],svgTitles:['Korean']}],
+    [{attributeTitles:['Japanese']},{svgTitles:['Japanese']}],
+    [{attributeTitles:['Japanese'],svgTitles:['Unrecognised label']}]
+  ]) assert.equal(api.detectedMigakuLanguage(languageFlagFixture(groups)),null);
+  console.log('PASS: language detected from the actual flag structure, with missing, conflicting, duplicate and unrecognised flags rejected');
+
+  assert.equal(api.nextLanguageValue('',false,'ja'),'ja');
+  assert.equal(api.nextLanguageValue('ja',false,'ko'),'ko');
+  assert.equal(api.nextLanguageValue('ja',false,null),'');
+  assert.equal(api.nextLanguageValue('ja',true,'ko'),'ja');
+  assert.equal(api.nextLanguageValue('',true,'ja'),'');
+  assert.equal(api.nextLanguageValue('ja',true,null),'ja');
+  assert.equal(api.nextLanguageValue('ja',false,'ko'),'ko');
+  console.log('PASS: automatic language updates, manual edit and reset behaviour');
+
+  assert.equal(api.languageSelectionStillValid('ja','ja'),true);
+  assert.equal(api.languageSelectionStillValid('ja','ko'),false);
+  assert.equal(api.languageSelectionStillValid('ja',null),false);
+  assert.equal(api.languageSelectionStillValid(null,null),true);
+  console.log('PASS: detected language changes or disappears during a scan, which invalidates it; manual fallback preserved');
 
   const words=Array.from({length:120},(_,i)=>'単語'+String(i+1));
   const verified=await scan(words,120);

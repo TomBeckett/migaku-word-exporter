@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.3 — 2026-12-29
+
+- Auto-detect the selected Word Browser language from Migaku’s language-indicator title using recognised language names and codes.
+- Preserve manual language edits and allow users to restore the detected code. Ask for manual input when the indicator is unavailable or ambiguous instead of guessing Japanese.
+- Invalidate confirmation, discard a previous preview and stop an active scan if the detected language changes.
+- Add regression tests for language detection, overrides and changes during a scan.
+
 ## 1.3.2 — 2026-12-29
 
 - Automatically fill the expected word count from the Word Browser’s Known Words summary when available.

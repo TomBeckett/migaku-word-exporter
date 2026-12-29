@@ -6,7 +6,7 @@ Use it to track vocabulary growth, compare word lists over time or analyse your 
 
 ## Preview
 
-![Migaku Word Exporter screenshot showing the export setup dialog, language code, optional expected word count and Known filter confirmation](./word-exporter-screenshot.webp)
+![Migaku Word Exporter screenshot showing the export setup dialog, language code, optional expected word count and Known filter confirmation](./images/word-exporter-screenshot.webp)
 
 ## Features
 

@@ -10,6 +10,7 @@ Use it to track vocabulary growth, compare word lists over time or analyse your 
 
 ## Features
 
+- **Theme-aware interface** — the exporter dialog, controls and button inherit Migaku’s available background, text and accent colours.
 - **One-click export** when the language, Known-only filter and expected count are detected and no additional filters or overrides are active. A complete, count-matched list downloads automatically.
 - Adds an **Export Known Words** button only on the Word Browser page.
 - Collects dynamically rendered rows by scrolling through the list, rather than exporting only the first visible rows.

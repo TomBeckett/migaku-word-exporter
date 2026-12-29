@@ -164,7 +164,7 @@ function userscriptFixture({words=Array.from({length:60},(_,i)=>'単語'+(i+1)),
   };
   vm.createContext(model);vm.runInContext(source,model);
   return {launcher:created.find(e=>e.tag==='button' && e.className==='primary launcher'),
-    panel:created.find(e=>e.tag==='section' && e.className==='panel'),fields,downloads,
+    panel:created.find(e=>e.tag==='section' && e.className==='panel'),themeCss:created.find(e=>e.tag==='style').textContent,fields,downloads,
     setPage:updates=>{page=detectedPageFixture({count,language,selected,omit,...updates});}};
 }
 
@@ -310,6 +310,19 @@ async function scan(words,expected,options={}){
     assert.equal(api.automaticDownloadAllowed(result,2),false);
   assert.equal(api.automaticDownloadAllowed(completed,3),false);
   console.log('PASS: only complete, count-matched, non-cancelled scans can auto-download');
+
+  const theme = userscriptFixture().themeCss;
+  for (const token of ['--background-elevation-2','--background-tinted','--primary-text','--secondary-text','--accent-2','--accent-3','--accent-5','--shadow-elevation-2']) {
+    assert.ok(theme.includes('var('+token+','), 'inherits '+token+' with a fallback');
+  }
+  assert.match(theme,/\.panel\s*\{[^}]*background:var\(--mwe-surface\);color:var\(--mwe-text\)/);
+  assert.match(theme,/input\[type=text\],input\[type=number\]\s*\{[^}]*background:var\(--mwe-field\)/);
+  assert.match(theme,/\.secondary\s*\{[^}]*background:var\(--mwe-secondary\);color:var\(--mwe-text\)/);
+  assert.match(theme,/pre\s*\{[^}]*background:var\(--mwe-field\);color:var\(--mwe-text\)/);
+  assert.match(theme,/\.check input:checked\s*\{[^}]*background:var\(--mwe-accent\)/);
+  assert.match(theme,/\.warning\s*\{color:var\(--mwe-warning\)/);
+  assert.match(theme,/\.good\s*\{color:var\(--mwe-positive\)/);
+  console.log('PASS: actual exporter stylesheet binds panel, form controls, preview, status and buttons to Migaku theme tokens');
 
   const direct = userscriptFixture();
   await direct.launcher.onclick({shiftKey:false});

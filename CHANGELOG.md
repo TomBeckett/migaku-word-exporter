@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.5 — 2026-12-29
+
+- Match Migaku’s theme throughout the export dialog using its popover background, text, accent and shadow variables, with dark fallbacks.
+- Theme the inputs, checkbox, secondary buttons, status feedback and vocabulary preview rather than hard-coding a white panel.
+- One-click and manual export behavior unchanged.
+
 ## 1.3.4 — 2026-12-29
 
 - Added one-click export when Migaku’s language, Known-only filter and positive expected count are detected, with additional filters confirmed clear and no manual overrides.

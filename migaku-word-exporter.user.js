@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Word Exporter
 // @namespace    migaku-export
-// @version      1.3.4
+// @version      1.3.5
 // @description  Export your filtered Migaku Word Browser vocabulary to a local UTF-8 text file.
 // @match        https://study.migaku.com/*
 // @run-at       document-idle
@@ -316,37 +316,71 @@
     host.style.cssText = 'position:fixed;right:24px;bottom:24px;z-index:2147483646;pointer-events:none;';
     const shadow = host.attachShadow({mode:'open'});
     const style = document.createElement('style');
+    // The host inherits Migaku's CSS custom properties across the shadow
+    // boundary. In particular, its own styled popovers use elevation-2.
+    // Dark fallbacks keep the panel usable if a theme token changes.
     style.textContent = `
-        :host {font-family:inherit;color:#202027;}
+        :host {
+            --mwe-surface:var(--background-elevation-2,#1c1f41);
+            --mwe-field:var(--background-tinted,#10082e);
+            --mwe-text:var(--primary-text,#f6f5ff);
+            --mwe-muted:var(--secondary-text,#c0bfd4);
+            --mwe-border:var(--grey-3,#4c4e70);
+            --mwe-accent:var(--accent-2,#ff2868);
+            --mwe-focus:var(--accent-1,#b272ff);
+            --mwe-on-accent:var(--white,#fff);
+            --mwe-positive:var(--accent-5,#2dd7b3);
+            --mwe-warning:var(--accent-3,#ffb05a);
+            --mwe-secondary:var(--mwe-field);
+            --mwe-shadow:var(--shadow-elevation-2,0 8px 28px #0005);
+            font-family:inherit;color:var(--mwe-text);
+        }
+        @supports (color:color-mix(in srgb,black,white)) {
+            :host {
+                --mwe-border:color-mix(in srgb,var(--mwe-text) 20%,var(--mwe-surface));
+                --mwe-secondary:color-mix(in srgb,var(--mwe-text) 9%,var(--mwe-surface));
+            }
+        }
         * {box-sizing:border-box}
         button,input {font:inherit}
         button {cursor:pointer;border:0;border-radius:8px;font-weight:600;min-height:36px;transition:filter .15s ease;}
-        button:focus-visible,input:focus-visible {outline:2px solid var(--accent-1,#9b8df1);outline-offset:2px}
+        button:focus-visible,input:focus-visible {outline:2px solid var(--mwe-focus);outline-offset:2px}
         button:disabled {opacity:.5;cursor:not-allowed}
-        .primary {background:var(--accent-2,#6759d1);color:var(--white,#fff);padding:10px 16px}
-        .primary:hover:not(:disabled) {filter:brightness(1.08)}
-        .secondary {background:#efedf7;color:#403864;padding:9px 12px}
+        .primary {background:var(--mwe-accent);color:var(--mwe-on-accent);padding:10px 16px}
+        .primary:hover:not(:disabled),.secondary:hover:not(:disabled) {filter:brightness(1.12)}
+        .secondary {background:var(--mwe-secondary);color:var(--mwe-text);padding:9px 12px}
         .launcher {pointer-events:auto;min-height:40px;font-size:14px;line-height:20px;
-            box-shadow:var(--shadow-elevation-2,0 4px 12px #0003);white-space:nowrap}
-        .panel {pointer-events:auto;position:absolute;bottom:52px;right:0;background:#fff;color:#222;
+            box-shadow:var(--mwe-shadow);white-space:nowrap}
+        .panel {pointer-events:auto;position:absolute;bottom:52px;right:0;
+            background:var(--mwe-surface);color:var(--mwe-text);
             width:min(360px,calc(100vw - 48px));max-height:calc(100vh - 100px);overflow:auto;
-            border:1px solid #e4e1ef;border-radius:14px;box-shadow:0 10px 35px #0003;padding:18px}
+            border:1px solid var(--mwe-border);border-radius:14px;box-shadow:var(--mwe-shadow);padding:18px}
         [hidden] {display:none!important}
-        h2 {margin:0;font-size:17px}
-        p {font-size:13px;line-height:1.45;color:#575463;margin:8px 0 14px}
-        label {display:block;font-size:13px;font-weight:600;margin:12px 0}
-        input[type=text],input[type=number] {display:block;width:100%;margin-top:5px;padding:8px;border:1px solid #c9c5d7;border-radius:7px;color:#222;background:white}
+        h2 {margin:0;font-size:17px;color:var(--mwe-text)}
+        p {font-size:13px;line-height:1.45;color:var(--mwe-muted);margin:8px 0 14px}
+        label {display:block;font-size:13px;font-weight:600;margin:12px 0;color:var(--mwe-text)}
+        input[type=text],input[type=number] {display:block;width:100%;margin-top:5px;padding:8px;
+            border:1px solid var(--mwe-border);border-radius:7px;color:var(--mwe-text);background:var(--mwe-field)}
+        input::placeholder {color:var(--mwe-muted);opacity:1}
+        input[type=number] {appearance:textfield}
+        input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button {-webkit-appearance:none;margin:0}
         .check {display:flex;align-items:flex-start;gap:8px;font-weight:500}
-        .check input {margin-top:3px;accent-color:var(--accent-2,#6759d1)}
+        .check input {appearance:none;display:grid;place-content:center;flex:0 0 16px;width:16px;height:16px;
+            margin:2px 0 0;border:1.5px solid var(--mwe-border);border-radius:4px;background:var(--mwe-field);cursor:pointer}
+        .check input:checked {background:var(--mwe-accent);border-color:var(--mwe-accent)}
+        .check input:checked::before {content:"";width:8px;height:5px;border-left:2px solid var(--mwe-on-accent);
+            border-bottom:2px solid var(--mwe-on-accent);transform:translateY(-1px) rotate(-45deg)}
+        .check input:disabled {opacity:.5;cursor:not-allowed}
         .row {display:flex;align-items:center;justify-content:space-between;gap:8px}
         .actions {display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
-        .status {font-size:13px;margin-top:12px;white-space:pre-wrap}
-        .warning {color:#9b5b0a}
-        .good {color:#21764c}
-        pre {background:#f6f5fa;border-radius:7px;padding:10px;overflow:auto;font-size:13px;white-space:pre-wrap;margin:10px 0 0}
-        small {color:#6b6878;font-size:12px;font-weight:400}
+        .status {font-size:13px;margin-top:12px;white-space:pre-wrap;color:var(--mwe-text)}
+        .warning {color:var(--mwe-warning)}
+        .good {color:var(--mwe-positive)}
+        pre {background:var(--mwe-field);color:var(--mwe-text);border:1px solid var(--mwe-border);
+            border-radius:7px;padding:10px;overflow:auto;font-size:13px;white-space:pre-wrap;margin:10px 0 0}
+        small {color:var(--mwe-muted);font-size:12px;font-weight:400}
         .field-source {display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:-5px}
-        .field-source button {font-size:12px;min-height:24px;padding:3px 6px;background:transparent;color:var(--accent-2,#6759d1);white-space:nowrap}
+        .field-source button {font-size:12px;min-height:24px;padding:3px 6px;background:transparent;color:var(--mwe-accent);white-space:nowrap}
     `;
     shadow.append(style);
     const launcher = document.createElement('button');

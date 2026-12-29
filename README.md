@@ -52,14 +52,14 @@ If updating an existing installation, update the existing script instead of runn
 ## Usage
 
 1. Sign in and open the [Word Browser](https://study.migaku.com/word-browser).
-2. Select your target language and set the word status to **Known**.
+2. Select your target language and set the word status to **Known** only (clear Unknown, Learning and Ignored).
 3. Click **Export Known Words** near the bottom-right of the page.
 4. Enter your language code (for Japanese, use `ja`). Optionally enter the expected known-word count displayed in Migaku.
 5. Confirm you have selected the correct language and Known filter, then click **Start export**.
 6. Keep the page and filters unchanged while the script scrolls through the list.
 7. Review the extracted count and preview, then click **Download text file** or **Download unverified list**.
 
-The exporter looks for a selected Known control when it has accessible markup. If it cannot find one, it relies on your explicit confirmation; it cannot securely infer every Migaku filter configuration. The script operates on the list currently displayed in your browser.
+The exporter reads Migaku’s live Learning Status checkboxes. If it detects **Known only**, it displays a confirmation; if another learning status is selected (or Known is not selected), it asks you to correct the filter before starting. If the controls are unavailable or have changed, it falls back to your explicit confirmation. The script operates on the list currently displayed in your browser.
 
 ## Export format
 
@@ -92,6 +92,7 @@ The script reads the rendered word list in your own signed-in Word Browser. It d
 | --- | --- |
 | Export button missing | Ensure the script is enabled, open the Word Browser directly and refresh. |
 | No word list found | Wait for the Word Browser to load and select a vocabulary filter. Migaku may have changed its list markup. |
+| Known filter not selected | In the Filter menu, select Known only; clear Unknown, Learning and Ignored. Refresh if Migaku’s controls have changed. |
 | Wrong words or language | Select Known and the intended language. Enter the correct language code and check the preview. |
 | Only a small number of words collected | Compare the count against Migaku, retry with the correct filter, and report the issue if scrolling fails. |
 | Count marked unverified | The expected count was missing, differed, or the scan stopped early. Review the file rather than treating it as a complete backup. |
@@ -107,7 +108,7 @@ node --check migaku-word-exporter.user.js
 node test.cjs
 ```
 
-The tests simulate a virtual list with 30 visible rows, a larger list of 120 words, duplicate and inactive rows, cancellation, count mismatches and lazy loading. They also test representative Japanese, Korean and Latin text extraction. Live Migaku layout compatibility and non-Japanese extraction still require verification.
+The tests simulate a virtual list with 30 visible rows, a larger list of 120 words, duplicate and inactive rows, cancellation, count mismatches and lazy loading. They also test representative Japanese, Korean and Latin text extraction, Known-only checkbox detection, mixed filter rejection, unavailable controls and changes in filter state. The checkbox fixtures reproduce the relevant DOM structure without including any account data. Live Migaku layout compatibility and non-Japanese extraction still require verification.
 
 ## Limitations
 

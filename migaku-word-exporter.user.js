@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Word Exporter
 // @namespace    migaku-export
-// @version      1.3.0
+// @version      1.3.1
 // @description  Export your filtered Migaku Word Browser vocabulary to a local UTF-8 text file.
 // @match        https://study.migaku.com/*
 // @run-at       document-idle
@@ -94,19 +94,28 @@
         return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate());
     }
 
-    // A selected, accessible Known control is useful evidence. The interface
-    // is not an official API: if that evidence is absent, ask the user to
-    // explicitly confirm the filter instead of guessing from an arbitrary label.
-    function knownFilterDetected() {
-        const selected = document.querySelectorAll(
-            '[aria-selected="true"], [aria-pressed="true"], [aria-checked="true"], ' +
-            '[role="option"][data-state="checked"], select option:checked, input[type="radio"]:checked, input[type="checkbox"]:checked'
-        );
-        return [...selected].some(el => {
-            const label = [el.getAttribute('aria-label'), el.textContent, ...(el.labels ? [...el.labels].map(l => l.textContent) : [])]
-                .filter(Boolean).map(t => t.trim().replace(/\s+/g, ' '));
-            return label.some(t => /^known(?:\s*[(:]?\s*\d[\d, .]*\)?)?$/i.test(t));
-        });
+    // Migaku's Learning Status filter uses native checkbox inputs whose
+    // aria labels are generic translation IDs. Read the live checked
+    // property (not the checked HTML attribute, which can be stale).
+    // The menu stays mounted when closed, so do not require visibility.
+    // true = Known only; false = a different/mixed selection; null = unknown.
+    function knownFilterState(root = document) {
+        const filters = root.querySelectorAll('.WordBrowserSortFilters');
+        if (filters.length !== 1) return null;
+        const states = {};
+        for (const id of ['UNKNOWN', 'LEARNING', 'KNOWN', 'IGNORED']) {
+            const matches = filters[0].querySelectorAll('input[type="checkbox"][id="' + id + '"]');
+            if (matches.length !== 1 || typeof matches[0].checked !== 'boolean' || matches[0].indeterminate)
+                return null;
+            states[id] = matches[0].checked;
+        }
+        return states.KNOWN && !states.UNKNOWN && !states.LEARNING && !states.IGNORED;
+    }
+
+    function knownFilterStillValid(initialState, currentState) {
+        // Stop if a known-only selection changed or if we can now establish
+        // that the list is not Known-only. Unknown markup requires confirmation.
+        return initialState === true ? currentState === true : currentState !== false;
     }
 
     // A bounded, cancellable traversal. Wait for virtualised rows to update
@@ -170,15 +179,17 @@
     const shadow = host.attachShadow({mode:'open'});
     const style = document.createElement('style');
     style.textContent = `
-        :host {font-family:system-ui,-apple-system,sans-serif;color:#202027;}
+        :host {font-family:inherit;color:#202027;}
         * {box-sizing:border-box}
         button,input {font:inherit}
-        button {cursor:pointer;border:0;border-radius:8px;font-weight:650;min-height:36px}
-        button:focus-visible,input:focus-visible {outline:3px solid #9b8df1;outline-offset:2px}
+        button {cursor:pointer;border:0;border-radius:8px;font-weight:600;min-height:36px;transition:filter .15s ease;}
+        button:focus-visible,input:focus-visible {outline:2px solid var(--accent-1,#9b8df1);outline-offset:2px}
         button:disabled {opacity:.5;cursor:not-allowed}
-        .primary {background:#6759d1;color:white;padding:10px 16px}
+        .primary {background:var(--accent-2,#6759d1);color:var(--white,#fff);padding:10px 16px}
+        .primary:hover:not(:disabled) {filter:brightness(1.08)}
         .secondary {background:#efedf7;color:#403864;padding:9px 12px}
-        .launcher {pointer-events:auto;box-shadow:0 4px 18px #0003}
+        .launcher {pointer-events:auto;min-height:40px;font-size:14px;line-height:20px;
+            box-shadow:var(--shadow-elevation-2,0 4px 12px #0003);white-space:nowrap}
         .panel {pointer-events:auto;position:absolute;bottom:52px;right:0;background:#fff;color:#222;
             width:min(360px,calc(100vw - 48px));max-height:calc(100vh - 100px);overflow:auto;
             border:1px solid #e4e1ef;border-radius:14px;box-shadow:0 10px 35px #0003;padding:18px}
@@ -188,7 +199,7 @@
         label {display:block;font-size:13px;font-weight:600;margin:12px 0}
         input[type=text],input[type=number] {display:block;width:100%;margin-top:5px;padding:8px;border:1px solid #c9c5d7;border-radius:7px;color:#222;background:white}
         .check {display:flex;align-items:flex-start;gap:8px;font-weight:500}
-        .check input {margin-top:3px;accent-color:#6759d1}
+        .check input {margin-top:3px;accent-color:var(--accent-2,#6759d1)}
         .row {display:flex;align-items:center;justify-content:space-between;gap:8px}
         .actions {display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
         .status {font-size:13px;margin-top:12px;white-space:pre-wrap}
@@ -221,10 +232,17 @@
     shadow.append(panel, launcher);
     const $ = id => shadow.getElementById(id);
     let scanning = false, cancelRequested = false, result = null, selectedLanguage = 'ja';
+    let lastKnownState;
 
     function showStatus(message, kind = '') {
         $('status').textContent = message;
         $('status').className = 'status ' + kind;
+    }
+    function showFilterStatus(state) {
+        lastKnownState = state;
+        if (state === true) showStatus('Known-only filter detected. Confirm the language below.', 'good');
+        else if (state === false) showStatus('Select only Known in Migaku’s Filter menu. Clear Unknown, Learning and Ignored.', 'warning');
+        else showStatus('Known filter could not be verified automatically. Confirm it before exporting.', 'warning');
     }
     function clearResult() {
         result = null;
@@ -240,8 +258,7 @@
     launcher.onclick = () => {
         if (!panel.hidden) { closePanel(); return; }
         panel.hidden = false; launcher.setAttribute('aria-expanded','true');
-        if (!result) showStatus(knownFilterDetected() ? 'A selected Known control was detected. Confirm the language below.'
-            : 'Known filter could not be verified automatically. Confirm it before exporting.');
+        if (!result) showFilterStatus(knownFilterState());
         $('language').focus();
     };
     $('close').onclick = closePanel;
@@ -252,6 +269,13 @@
     function syncPage() {
         if (isWordBrowser() && document.body) {
             if (!host.isConnected) document.body.append(host);
+            if (!panel.hidden && !scanning && !result) {
+                const state = knownFilterState();
+                if (state !== lastKnownState) {
+                    $('confirmed').checked = false;
+                    showFilterStatus(state);
+                }
+            }
         } else {
             cancelRequested = true; panel.hidden = true; launcher.setAttribute('aria-expanded','false');
             $('confirmed').checked = false; clearResult(); host.remove();
@@ -262,6 +286,11 @@
     $('start').onclick = async () => {
         if (scanning || !isWordBrowser()) return;
         clearResult();
+        const initialKnown = knownFilterState();
+        if (initialKnown === false) {
+            $('confirmed').checked = false;
+            return showFilterStatus(initialKnown);
+        }
         const language = $('language').value.trim();
         if (!validLanguage(language)) return showStatus('Enter a language code, e.g. ja, ko or es.', 'warning');
         if (!$('confirmed').checked) return showStatus('Confirm that the Known filter and language are selected.', 'warning');
@@ -276,10 +305,9 @@
             return showStatus(candidates.length ? 'Multiple word lists found. Open only the intended list.' : 'Word list not found. Wait for the list to load.', 'warning');
         const wrapper = candidates[0], scroller = findScroller(wrapper);
         if (!scroller || scroller.clientHeight < 1) return showStatus('No scrollable word list found.', 'warning');
-        const initialKnown = knownFilterDetected();
         const route = location.href;
         const stillValid = () => isWordBrowser() && location.href === route &&
-            document.contains(wrapper) && (!initialKnown || knownFilterDetected());
+            document.contains(wrapper) && knownFilterStillValid(initialKnown, knownFilterState());
         scanning = true; cancelRequested = false; selectedLanguage = language;
         for (const id of ['start','language','expected','confirmed']) $(id).disabled = true;
         $('cancel').hidden = false; launcher.textContent = 'Exporting…';

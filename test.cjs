@@ -18,9 +18,31 @@ const sandbox = {
 };
 vm.createContext(sandbox);
 vm.runInContext(source.replace(marker,
-  '    globalThis.testApi={wordFromRow,textWord,findScroller,collectWords,sortWords,validLanguage,localDate,knownFilterDetected}; return;\n'+marker),sandbox);
+  '    globalThis.testApi={wordFromRow,textWord,findScroller,collectWords,sortWords,validLanguage,localDate,knownFilterState,knownFilterStillValid}; return;\n'+marker),sandbox);
 const api=sandbox.testApi;
 const values=x=>Array.from(x);
+
+// A redacted fixture for the relevant Word Browser DOM structure. The
+// inputs use generic aria-label IDs; their live checked properties may
+// differ from attributes in the serialized HTML.
+function learningStatusFixture(selected = [], {omit = [], duplicate = [], indeterminate = []} = {}) {
+  const ids = ['UNKNOWN', 'LEARNING', 'KNOWN', 'IGNORED'];
+  const controls = ids.filter(id => !omit.includes(id)).map(id => ({
+    id, type:'checkbox', checked:selected.includes(id), indeterminate:indeterminate.includes(id),
+    getAttribute:name=>name==='aria-label'?'ID:UiMultiSelect.checkbox.'+(ids.indexOf(id)+1)
+      :name==='checked'?null:null
+  }));
+  for (const id of duplicate) controls.push({...controls.find(item=>item.id===id)});
+  const filter = {querySelectorAll:selector => {
+    const match = /^input\[type="checkbox"\]\[id="([A-Z]+)"\]$/.exec(selector);
+    assert.ok(match, 'query is scoped to a specific learning-status input');
+    return controls.filter(item=>item.id===match[1]);
+  }};
+  return {controls, root:{querySelectorAll:selector => {
+    assert.equal(selector,'.WordBrowserSortFilters');
+    return [filter];
+  }}};
+}
 
 function virtualList(words,{position=240,viewportHeight=600,lazyMore=[]}={}){
   const all=[...words]; let top=0, loadedMore=false;
@@ -72,6 +94,32 @@ async function scan(words,expected,options={}){
   const explicit={matches:()=>true,getAttribute:k=>k==='data-word'?'gato':null,innerText:'wrong'};
   assert.equal(api.wordFromRow(explicit,'es'),'gato');
   console.log('PASS: Japanese, experimental language-neutral extraction, semantic headword and language validation');
+
+  const known = learningStatusFixture(['KNOWN']);
+  assert.equal(known.controls.find(item=>item.id==='KNOWN').getAttribute('checked'),null);
+  assert.equal(api.knownFilterState(known.root),true);
+  console.log('PASS: Known-only detected from live checked property despite generic aria label and absent checked attribute');
+
+  for (const selected of [[],['UNKNOWN'],['KNOWN','UNKNOWN'],['KNOWN','LEARNING'],['KNOWN','IGNORED']]) {
+    assert.equal(api.knownFilterState(learningStatusFixture(selected).root),false);
+  }
+  console.log('PASS: no Known or mixed learning-status selections rejected');
+
+  assert.equal(api.knownFilterState({querySelectorAll:()=>[]}),null);
+  assert.equal(api.knownFilterState(learningStatusFixture(['KNOWN'],{omit:['IGNORED']}).root),null);
+  assert.equal(api.knownFilterState(learningStatusFixture(['KNOWN'],{duplicate:['KNOWN']}).root),null);
+  assert.equal(api.knownFilterState(learningStatusFixture(['KNOWN'],{indeterminate:['KNOWN']}).root),null);
+  console.log('PASS: unavailable, incomplete, ambiguous or indeterminate controls require manual confirmation instead of a false match');
+
+  const startState = api.knownFilterState(known.root);
+  known.controls.find(item=>item.id==='LEARNING').checked = true;
+  assert.equal(api.knownFilterStillValid(startState,api.knownFilterState(known.root)),false);
+  assert.equal(api.knownFilterStillValid(true,null),false);
+  assert.equal(api.knownFilterStillValid(true,true),true);
+  assert.equal(api.knownFilterStillValid(null,false),false);
+  assert.equal(api.knownFilterStillValid(null,null),true);
+  assert.equal(api.knownFilterStillValid(null,true),true);
+  console.log('PASS: filter-state changes invalidate the scan; manual fallback remains available');
 
   const words=Array.from({length:120},(_,i)=>'単語'+String(i+1));
   const verified=await scan(words,120);

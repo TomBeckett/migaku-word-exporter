@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.1 — 2026-12-29
+
+- Fixed Known-only filter detection by reading the current Word Browser Learning Status checkbox properties, rather than their generic accessibility labels.
+- Detect and reject a known mixed or non-Known filter; retain manual confirmation when the controls cannot be recognised, and cancel a scan if the detectable filter changes.
+- Updated the export button to inherit the page font and use Migaku theme colour and shadow variables with fallbacks.
+- Added regression tests for checkbox state and updated the filter guidance.
+
 ## 1.3.0 — 2026-12-29
 
 - Renamed the installable file to `migaku-word-exporter.user.js` and added explicit install, update and support URLs.

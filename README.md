@@ -6,9 +6,7 @@ Use it to track vocabulary growth, compare word lists over time or analyse your 
 
 ## Preview
 
-*Illustrative UI mockup with fictional example data; the surrounding vocabulary page is not a live Migaku screenshot.*
-
-![Migaku Word Exporter mockup showing selected Known filter, expected count, verified count and vocabulary preview](./word-exporter-mockup.png)
+![Migaku Word Exporter screenshot showing the export setup dialog, language code, optional expected word count and Known filter confirmation](./word-exporter-screenshot.webp)
 
 ## Features
 

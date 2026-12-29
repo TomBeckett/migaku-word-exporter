@@ -18,7 +18,7 @@ const sandbox = {
 };
 vm.createContext(sandbox);
 vm.runInContext(source.replace(marker,
-  '    globalThis.testApi={wordFromRow,textWord,findScroller,collectWords,sortWords,validLanguage,localDate,knownFilterState,knownFilterStillValid,parseDisplayedCount,knownWordCount,additionalFiltersDetected,suggestedExpectedCount,nextExpectedValue,languageCodeFromLabel,detectedMigakuLanguage,nextLanguageValue,languageSelectionStillValid}; return;\n'+marker),sandbox);
+  '    globalThis.testApi={wordFromRow,textWord,findScroller,collectWords,sortWords,validLanguage,localDate,knownFilterState,knownFilterStillValid,parseDisplayedCount,knownWordCount,additionalFiltersDetected,suggestedExpectedCount,nextExpectedValue,languageCodeFromLabel,detectedMigakuLanguage,nextLanguageValue,languageSelectionStillValid,automaticExportInputs,automaticInputsStillValid,automaticDownloadAllowed}; return;\n'+marker),sandbox);
 const api=sandbox.testApi;
 const values=x=>Array.from(x);
 
@@ -101,6 +101,73 @@ function virtualList(words,{position=240,viewportHeight=600,lazyMore=[]}={}){
   };
   return {scroller,wrapper,initial:scroller.scrollTop};
 }
+// Combine the three redacted Word Browser fixtures into one root, as the
+// actual page presents them together. No user vocabulary is included.
+function detectedPageFixture({language='Japanese', count='60', selected=['KNOWN'], omit=[]} = {}) {
+  const filters = learningStatusFixture(selected,{omit});
+  const summary = knownSummaryFixture(count===null ? [] : [[count,'Known Words']]);
+  const flag = languageFlagFixture(language===null ? [] : [{attributeTitles:[language],svgTitles:[language]}]);
+  return {querySelectorAll:selector=>{
+    if (selector==='.WordBrowserSortFilters') return filters.root.querySelectorAll(selector);
+    if (selector==='.WordBrowserSummary__countContainer.--known') return summary.querySelectorAll(selector);
+    if (selector==='.WordBrowserSummary__flag') return flag.querySelectorAll(selector);
+    throw Error('Unexpected selector: '+selector);
+  }};
+}
+
+// Exercise actual launcher, scan, preview and download callbacks with a
+// small DOM model. Anchor clicks recording a Blob download are intentionally
+// simulated: browsers' real download permissions still need a live test.
+function userscriptFixture({words=Array.from({length:60},(_,i)=>'単語'+(i+1)), count='60', language='Japanese',
+    selected=['KNOWN'], omit=[], noList=false, failDownload=false} = {}) {
+  let page=detectedPageFixture({count,language,selected,omit});
+  const list=virtualList(words,{position:0});
+  const fields=new Map(), created=[], downloads=[];
+  let shadow=null;
+  list.wrapper.parentElement=list.scroller;
+  list.wrapper.querySelector=()=>({getBoundingClientRect:()=>({height:20,width:200})});
+  list.wrapper.getBoundingClientRect=()=>({width:200,height:600});
+  const makeElement=tag=>{
+    const el={tag, style:{}, attributes:{}, hidden:false, isConnected:false, disabled:false,
+      value:'', checked:false, textContent:'', className:'',
+      setAttribute(key,value){this.attributes[key]=value;},
+      append(...children){for(const child of children) child.isConnected=true;},
+      remove(){this.isConnected=false;},
+      focus(){},
+      addEventListener(type,handler){this['on'+type]=handler;},
+      click(){if(tag==='a'){if(failDownload) throw Error('Download blocked');downloads.push({filename:this.download,href:this.href});}},
+      attachShadow(){shadow={append(){},getElementById:id=>fields.get(id)};return shadow;}
+    };
+    Object.defineProperty(el,'innerHTML',{set(html){
+      for(const match of html.matchAll(/<([a-z]+)[^>]*\bid="([^"]+)"[^>]*>/gi)){
+        const field=makeElement(match[1]);
+        field.hidden=/\bhidden\b/.test(match[0]);
+        fields.set(match[2],field);
+      }
+    }});
+    created.push(el);return el;
+  };
+  const body=makeElement('body');
+  const model={
+    document:{body, scrollingElement:null,
+      createElement:makeElement,
+      querySelectorAll(selector){
+        if(selector==='.vue-recycle-scroller__item-wrapper') return noList?[]:[list.wrapper];
+        return page.querySelectorAll(selector);
+      },
+      contains:el=>el===list.wrapper || el.isConnected
+    },
+    location:{pathname:'/word-browser',href:'https://study.migaku.com/word-browser'},
+    getComputedStyle:el=>({overflowY:el===list.scroller?'auto':'visible',display:'block',visibility:'visible',opacity:'1'}),
+    setTimeout:fn=>{queueMicrotask(fn);return 1;},clearTimeout(){},setInterval(){},innerHeight:600,
+    Blob,URL:{createObjectURL:()=> 'blob:synthetic-export',revokeObjectURL(){}},console
+  };
+  vm.createContext(model);vm.runInContext(source,model);
+  return {launcher:created.find(e=>e.tag==='button' && e.className==='primary launcher'),
+    panel:created.find(e=>e.tag==='section' && e.className==='panel'),fields,downloads,
+    setPage:updates=>{page=detectedPageFixture({count,language,selected,omit,...updates});}};
+}
+
 async function scan(words,expected,options={}){
   const f=virtualList(words,options);
   let max=0;
@@ -220,6 +287,100 @@ async function scan(words,expected,options={}){
   assert.equal(api.languageSelectionStillValid('ja',null),false);
   assert.equal(api.languageSelectionStillValid(null,null),true);
   console.log('PASS: detected language changes or disappears during a scan, which invalidates it; manual fallback preserved');
+
+  const auto = api.automaticExportInputs(detectedPageFixture());
+  assert.equal(auto.language,'ja');
+  assert.equal(auto.expected,60);
+  assert.equal(auto.initialKnown,true);
+  assert.equal(api.automaticExportInputs(detectedPageFixture(),true),null);
+  for(const options of [{language:null},{language:'Unrecognised'},{count:null},{count:'0'},
+                       {selected:[]},{selected:['KNOWN','LEARNING']},
+                       {selected:['KNOWN','TRACKED']},{omit:['HAS_CARD']}])
+    assert.equal(api.automaticExportInputs(detectedPageFixture(options)),null);
+  assert.equal(api.automaticInputsStillValid(auto,api.automaticExportInputs(detectedPageFixture())),true);
+  assert.equal(api.automaticInputsStillValid(auto,api.automaticExportInputs(detectedPageFixture({count:'61'}))),false);
+  assert.equal(api.automaticInputsStillValid(auto,api.automaticExportInputs(detectedPageFixture({language:'Korean'}))),false);
+  assert.equal(api.automaticInputsStillValid(auto,null),false);
+  console.log('PASS: one-click requires every detected input, a positive count, no extra or unknown filters and no manual override; changes invalidate it');
+
+  const completed = {cancelled:false,verified:true,reason:'Reached the bottom of the list',words:['a','b']};
+  assert.equal(api.automaticDownloadAllowed(completed,2),true);
+  for(const result of [null,{...completed,verified:false},{...completed,cancelled:true},
+                       {...completed,reason:'Scrolling stopped before the bottom'},{...completed,words:[]}])
+    assert.equal(api.automaticDownloadAllowed(result,2),false);
+  assert.equal(api.automaticDownloadAllowed(completed,3),false);
+  console.log('PASS: only complete, count-matched, non-cancelled scans can auto-download');
+
+  const direct = userscriptFixture();
+  await direct.launcher.onclick({shiftKey:false});
+  assert.equal(direct.panel.hidden,true);
+  assert.equal(direct.downloads.length,1);
+  assert.match(direct.downloads[0].filename,/^migaku-known-ja-\d{4}-\d{2}-\d{2}\.txt$/);
+  console.log('PASS: actual launcher runs the scan and requests a verified download without opening the dialog');
+
+  const mismatch = userscriptFixture({count:'61'});
+  await mismatch.launcher.onclick({shiftKey:false});
+  assert.equal(mismatch.panel.hidden,false);
+  assert.equal(mismatch.downloads.length,0);
+  assert.equal(mismatch.fields.get('download').textContent,'Download unverified list');
+  mismatch.fields.get('download').onclick();
+  assert.equal(mismatch.downloads.length,1);
+  assert.match(mismatch.downloads[0].filename,/-unverified\.txt$/);
+  console.log('PASS: mismatched scan opens review dialog, never auto-downloads, manual unverified download remains available');
+
+  const blocked = userscriptFixture({failDownload:true});
+  await blocked.launcher.onclick({shiftKey:false});
+  assert.equal(blocked.panel.hidden,false);
+  assert.equal(blocked.downloads.length,0);
+  assert.equal(blocked.fields.get('download').hidden,false);
+  assert.match(blocked.fields.get('status').textContent,/Automatic download could not start/);
+  console.log('PASS: failed download preserves the matched result in the review dialog for retry');
+
+  const missing = userscriptFixture({count:null});
+  await missing.launcher.onclick({shiftKey:false});
+  assert.equal(missing.panel.hidden,false);
+  assert.equal(missing.downloads.length,0);
+  const shift = userscriptFixture();
+  await shift.launcher.onclick({shiftKey:true});
+  assert.equal(shift.panel.hidden,false);
+  assert.equal(shift.downloads.length,0);
+  const noList = userscriptFixture({noList:true});
+  await noList.launcher.onclick({shiftKey:false});
+  assert.equal(noList.panel.hidden,false);
+  assert.equal(noList.downloads.length,0);
+  assert.match(noList.fields.get('status').textContent,/Word list not found/);
+  console.log('PASS: missing inputs, explicit Shift-click and unavailable list open the correction dialog without a download');
+
+  const cancelDirect = userscriptFixture();
+  const inProgress=cancelDirect.launcher.onclick({shiftKey:false});
+  cancelDirect.launcher.onclick({shiftKey:false});
+  await inProgress;
+  assert.equal(cancelDirect.panel.hidden,true);
+  assert.equal(cancelDirect.downloads.length,0);
+  console.log('PASS: second click cancels direct scan without downloading or opening the dialog');
+
+  const changed = userscriptFixture();
+  const pendingChange = changed.launcher.onclick({shiftKey:false});
+  changed.setPage({count:'61'});
+  await pendingChange;
+  assert.equal(changed.panel.hidden,false);
+  assert.equal(changed.downloads.length,0);
+  assert.match(changed.fields.get('status').textContent,/page or word list changed/);
+  console.log('PASS: a changed live count during the direct scan cancels automatic download and opens correction');
+
+  const manual = userscriptFixture({count:null});
+  await manual.launcher.onclick({shiftKey:false});
+  const countField=manual.fields.get('expected');
+  countField.value='60'; countField.oninput();
+  manual.fields.get('confirmed').checked=true;
+  await manual.fields.get('start').onclick();
+  assert.equal(manual.panel.hidden,false);
+  assert.equal(manual.downloads.length,0);
+  assert.equal(manual.fields.get('download').textContent,'Download text file');
+  manual.fields.get('download').onclick();
+  assert.equal(manual.downloads.length,1);
+  console.log('PASS: manual correction, confirmation, matched preview and explicit download remain functional');
+
 
   const words=Array.from({length:120},(_,i)=>'単語'+String(i+1));
   const verified=await scan(words,120);

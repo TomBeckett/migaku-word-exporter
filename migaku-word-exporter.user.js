@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Word Exporter
 // @namespace    migaku-export
-// @version      1.3.3
+// @version      1.3.4
 // @description  Export your filtered Migaku Word Browser vocabulary to a local UTF-8 text file.
 // @match        https://study.migaku.com/*
 // @run-at       document-idle
@@ -234,6 +234,28 @@
         return manuallyEdited ? currentValue : (suggestedCount === null ? '' : String(suggestedCount));
     }
 
+    // Only use the one-click path when every required input is detected,
+    // the complete Known-only list is selected, and no override is active.
+    function automaticExportInputs(root = document, manualOverride = false) {
+        if (manualOverride) return null;
+        const language = detectedMigakuLanguage(root);
+        const expected = knownWordCount(root);
+        if (language === null || knownFilterState(root) !== true ||
+            additionalFiltersDetected(root) !== false || expected === null || expected < 1)
+            return null;
+        return {language, expected, initialLanguage:language, initialKnown:true};
+    }
+
+    function automaticInputsStillValid(initial, current) {
+        return current !== null && current.language === initial.language && current.expected === initial.expected;
+    }
+
+    function automaticDownloadAllowed(result, expected) {
+        return !!result && !result.cancelled && result.verified === true &&
+            result.reason === 'Reached the bottom of the list' && result.words.length > 0 &&
+            result.words.length === expected;
+    }
+
     // A bounded, cancellable traversal. Wait for virtualised rows to update
     // after each move; allow extra time for lazy loading at the bottom.
     async function collectWords({wrapper, scroller, language, expected, cancelled, stillValid, progress}) {
@@ -331,6 +353,8 @@
     launcher.type = 'button';
     launcher.className = 'primary launcher';
     launcher.textContent = 'Export Known Words';
+    const launcherHelp = 'Export automatically when the language, Known filter and count are detected. Shift-click for settings.';
+    launcher.title = launcherHelp;
     launcher.setAttribute('aria-expanded','false');
     const panel = document.createElement('section');
     panel.className = 'panel'; panel.hidden = true;
@@ -353,7 +377,7 @@
     const $ = id => shadow.getElementById(id);
     let scanning = false, cancelRequested = false, result = null, selectedLanguage = '';
     let lastKnownState, expectedManuallyEdited = false;
-    let lastDetectedLanguage, languageManuallyEdited = false;
+    let lastDetectedLanguage, languageManuallyEdited = false, launcherResetTimer = null;
 
     function showStatus(message, kind = '') {
         $('status').textContent = message;
@@ -436,23 +460,66 @@
         $('preview').hidden = true;
         $('preview').textContent = '';
     }
+    function resetLauncher() {
+        if (launcherResetTimer !== null) clearTimeout(launcherResetTimer);
+        launcherResetTimer = null;
+        launcher.textContent = 'Export Known Words';
+        launcher.title = launcherHelp;
+    }
+
+    function flashLauncher(message) {
+        resetLauncher();
+        launcher.textContent = message;
+        launcherResetTimer = setTimeout(() => {
+            if (!scanning) resetLauncher();
+        }, 4000);
+    }
+
+    function cancelScan() {
+        cancelRequested = true;
+        launcher.textContent = 'Cancelling…';
+        showStatus('Cancelling…');
+    }
+
     function closePanel() {
-        if (scanning) { cancelRequested = true; return; }
+        if (scanning) { cancelScan(); return; }
         panel.hidden = true; launcher.setAttribute('aria-expanded','false');
         launcher.focus();
     }
-    launcher.onclick = () => {
-        if (!panel.hidden) { closePanel(); return; }
+
+    function openPanel(focusLanguage = true) {
         panel.hidden = false; launcher.setAttribute('aria-expanded','true');
         syncLanguage();
         if (!result) {
             showFilterStatus(knownFilterState());
             syncExpectedCount();
         }
-        $('language').focus();
+        if (focusLanguage) $('language').focus();
+    }
+
+    launcher.onclick = event => {
+        if (scanning) { cancelScan(); return; }
+        if (!panel.hidden) { closePanel(); return; }
+        if (!isWordBrowser()) return;
+        resetLauncher();
+        // Shift-click explicitly opens the settings or the last result.
+        if (event?.shiftKey) { openPanel(); return; }
+        const detected = automaticExportInputs(document, languageManuallyEdited || expectedManuallyEdited);
+        clearResult();
+        if (!detected) {
+            openPanel();
+            if (knownFilterState() === true && knownWordCount() === 0)
+                showStatus('Migaku reports zero known words for this language. There is nothing to export.', 'warning');
+            return;
+        }
+        // Pin the inputs from this user click. No confirmation dialog or
+        // manual download click is necessary for a complete, matched scan.
+        syncLanguage();
+        syncExpectedCount();
+        return runExport({...detected, automatic:true});
     };
     $('close').onclick = closePanel;
-    $('cancel').onclick = () => { cancelRequested = true; showStatus('Cancelling…'); };
+    $('cancel').onclick = cancelScan;
     panel.addEventListener('keydown', e => {
         if (e.key === 'Escape') {e.stopPropagation(); closePanel();}
     });
@@ -476,11 +543,12 @@
             expectedManuallyEdited = false; $('expected').value = '';
             languageManuallyEdited = false; lastDetectedLanguage = undefined; $('language').value = '';
             clearResult(); host.remove();
+            if (!scanning) resetLauncher();
         }
     }
     setInterval(syncPage, 250); syncPage();
 
-    $('start').onclick = async () => {
+    $('start').onclick = () => {
         if (scanning || !isWordBrowser()) return;
         clearResult();
         const initialLanguage = syncLanguage();
@@ -497,54 +565,119 @@
         const expected = rawExpected ? Number(rawExpected) : null;
         if (expected !== null && (!Number.isSafeInteger(expected) || expected < 0 || expected > 1000000))
             return showStatus('Enter a valid non-negative expected count, or leave it blank.', 'warning');
+        return runExport({language, expected, initialKnown, initialLanguage, automatic:false});
+    };
+
+    function reportExportIssue(message, automatic) {
+        if (automatic && isWordBrowser() && panel.hidden) openPanel(false);
+        showStatus(message, 'warning');
+    }
+
+    function renderResult(completed, expected) {
+        const count = completed.words.length;
+        if (completed.verified)
+            showStatus(count.toLocaleString() + ' unique words; matches the expected count. Check the preview before downloading.', 'good');
+        else showStatus(count.toLocaleString() + ' unique words' + (expected !== null ? ' / ' + expected.toLocaleString() + ' expected' : '') +
+            '. ' + completed.reason + '. Completeness is unverified; check the preview before downloading.', 'warning');
+        $('preview').textContent = completed.words.slice(0, 8).join('\n') + (count > 8 ? '\n…' : '');
+        $('preview').hidden = false;
+        $('download').textContent = completed.verified ? 'Download text file' : 'Download unverified list';
+        $('download').hidden = false;
+    }
+
+    function requestDownload(completed, language) {
+        const filename = 'migaku-known-' + language.toLowerCase() + '-' + localDate() +
+            (completed.verified ? '' : '-unverified') + '.txt';
+        const url = URL.createObjectURL(new Blob([completed.words.join('\n')], {type:'text/plain;charset=utf-8'}));
+        const link = document.createElement('a');
+        link.href = url; link.download = filename;
+        try {
+            document.body.append(link);
+            link.click();
+        } finally {
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+        return filename;
+    }
+
+    async function runExport({language, expected, initialKnown, initialLanguage, automatic}) {
+        if (scanning || !isWordBrowser()) return;
         const candidates = [...document.querySelectorAll(WRAPPER)].filter(el =>
             el.isConnected && el.querySelector(ROW) && el.getBoundingClientRect().width > 0 &&
             getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden');
         if (candidates.length !== 1)
-            return showStatus(candidates.length ? 'Multiple word lists found. Open only the intended list.' : 'Word list not found. Wait for the list to load.', 'warning');
+            return reportExportIssue(candidates.length ? 'Multiple word lists found. Open only the intended list.' : 'Word list not found. Wait for the list to load.', automatic);
         const wrapper = candidates[0], scroller = findScroller(wrapper);
-        if (!scroller || scroller.clientHeight < 1) return showStatus('No scrollable word list found.', 'warning');
-        const route = location.href;
-        const stillValid = () => isWordBrowser() && location.href === route &&
-            document.contains(wrapper) && knownFilterStillValid(initialKnown, knownFilterState()) &&
-            languageSelectionStillValid(initialLanguage, detectedMigakuLanguage());
+        if (!scroller || scroller.clientHeight < 1) return reportExportIssue('No scrollable word list found.', automatic);
+        const route = location.href, pinnedInputs = {language, expected};
+        const stillValid = () => isWordBrowser() && location.href === route && document.contains(wrapper) &&
+            (automatic
+                ? automaticInputsStillValid(pinnedInputs, automaticExportInputs(document, languageManuallyEdited || expectedManuallyEdited))
+                : knownFilterStillValid(initialKnown, knownFilterState()) &&
+                    languageSelectionStillValid(initialLanguage, detectedMigakuLanguage()));
         scanning = true; cancelRequested = false; selectedLanguage = language;
         for (const id of ['start','language','expected','confirmed','useMigakuCount','useMigakuLanguage']) $(id).disabled = true;
-        $('cancel').hidden = false; launcher.textContent = 'Exporting…';
+        $('cancel').hidden = false;
+        launcher.textContent = 'Exporting… · Cancel';
+        launcher.title = 'Click to cancel the export';
+        let feedback = null;
         try {
             result = await collectWords({wrapper, scroller, language, expected, stillValid,
                 cancelled:() => cancelRequested, progress:n => {
-                    launcher.textContent = 'Exporting (' + n + ')…';
+                    if (cancelRequested) return;
+                    const progress = n.toLocaleString() + (expected !== null ? ' / ' + expected.toLocaleString() : '');
+                    launcher.textContent = 'Exporting ' + progress + ' · Cancel';
                     showStatus('Collected ' + n.toLocaleString() + ' unique words' + (expected !== null ? ' / ' + expected.toLocaleString() + ' expected' : '') + '…');
                 }});
-            if (result.cancelled) {showStatus(result.reason + '. No file downloaded.', 'warning'); clearResult(); return;}
-            if (!result.words.length) {showStatus('No words found. Check the filters and language.', 'warning');clearResult();return;}
-            const count = result.words.length;
-            if (result.verified) showStatus(count.toLocaleString() + ' unique words; matches the expected count. Check the preview before downloading.', 'good');
-            else showStatus(count.toLocaleString() + ' unique words' + (expected !== null ? ' / ' + expected.toLocaleString() + ' expected' : '') +
-                '. ' + result.reason + '. Completeness is unverified; check the preview before downloading.', 'warning');
-            $('preview').textContent = result.words.slice(0, 8).join('\n') + (count > 8 ? '\n…' : '');
-            $('preview').hidden = false;
-            $('download').textContent = result.verified ? 'Download text file' : 'Download unverified list';
-            $('download').hidden = false;
+            if (result.cancelled || !stillValid()) {
+                const message = (result.cancelled ? result.reason : 'The page or word list changed') + '. No file downloaded.';
+                clearResult();
+                if (automatic && cancelRequested) {
+                    showStatus(message, 'warning');
+                    feedback = 'Export cancelled';
+                } else reportExportIssue(message, automatic);
+                return;
+            }
+            if (!result.words.length) {
+                clearResult();
+                return reportExportIssue('No words found. Check the filters and language.', automatic);
+            }
+            renderResult(result, expected);
+            if (!automatic) return;
+            if (!automaticDownloadAllowed(result, expected)) {
+                // Never automatically download an incomplete or ambiguous list.
+                openPanel(false);
+                return;
+            }
+            try {
+                const filename = requestDownload(result, language);
+                showStatus('Download requested: ' + filename + '. If it did not start, use Download text file.', 'good');
+                feedback = 'Download requested · ' + result.words.length.toLocaleString() + ' words';
+            } catch (error) {
+                // Keep the verified result available for a manual retry.
+                reportExportIssue('Automatic download could not start. Use Download text file.', automatic);
+            }
         } catch(error) {
-            clearResult(); showStatus('Export failed: ' + error.message, 'warning');
+            clearResult();
+            reportExportIssue('Export failed: ' + error.message, automatic);
         } finally {
-            scanning = false; $('cancel').hidden = true; launcher.textContent = 'Export Known Words';
+            scanning = false; $('cancel').hidden = true;
             for (const id of ['start','language','expected','confirmed','useMigakuCount','useMigakuLanguage']) $(id).disabled = false;
             $('confirmed').checked = false;
+            if (feedback && isWordBrowser()) flashLauncher(feedback);
+            else resetLauncher();
         }
-    };
+    }
+
     $('download').onclick = () => {
         if (!result || result.cancelled || !result.words.length) return;
-        const filename = 'migaku-known-' + selectedLanguage.toLowerCase() + '-' + localDate() +
-            (result.verified ? '' : '-unverified') + '.txt';
-        const url = URL.createObjectURL(new Blob([result.words.join('\n')], {type:'text/plain;charset=utf-8'}));
-        const link = document.createElement('a');
-        link.href = url; link.download = filename;
-        document.body.append(link); link.click(); link.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-        showStatus('Downloaded ' + result.words.length.toLocaleString() + ' unique words to ' + filename +
-            (result.verified ? '' : ' (completeness unverified).'), result.verified ? 'good' : 'warning');
+        try {
+            const filename = requestDownload(result, selectedLanguage);
+            showStatus('Download requested: ' + filename +
+                (result.verified ? '' : ' (completeness unverified).'), result.verified ? 'good' : 'warning');
+        } catch (error) {
+            showStatus('Download failed: ' + error.message, 'warning');
+        }
     };
 })();

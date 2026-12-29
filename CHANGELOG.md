@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.4 — 2026-12-29
+
+- Added one-click export when Migaku’s language, Known-only filter and positive expected count are detected, with additional filters confirmed clear and no manual overrides.
+- Request an automatic text-file download only after a complete count-matched scan; mismatches, unavailable inputs and recoverable errors open the review dialog.
+- Show scan progress on the export button; click again to cancel or Shift-click when idle to review settings or a previous result.
+- Detect changes to automatic inputs while scanning and prevent automatic download of incomplete lists.
+- Added synthetic UI regression tests for direct export, mismatch, cancellation, manual correction and download failure.
+
 ## 1.3.3 — 2026-12-29
 
 - Auto-detect the selected Word Browser language from Migaku’s language-indicator title using recognised language names and codes.

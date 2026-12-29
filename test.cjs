@@ -18,7 +18,7 @@ const sandbox = {
 };
 vm.createContext(sandbox);
 vm.runInContext(source.replace(marker,
-  '    globalThis.testApi={wordFromRow,textWord,findScroller,collectWords,sortWords,validLanguage,localDate,knownFilterState,knownFilterStillValid}; return;\n'+marker),sandbox);
+  '    globalThis.testApi={wordFromRow,textWord,findScroller,collectWords,sortWords,validLanguage,localDate,knownFilterState,knownFilterStillValid,parseDisplayedCount,knownWordCount,additionalFiltersDetected,suggestedExpectedCount,nextExpectedValue}; return;\n'+marker),sandbox);
 const api=sandbox.testApi;
 const values=x=>Array.from(x);
 
@@ -26,7 +26,7 @@ const values=x=>Array.from(x);
 // inputs use generic aria-label IDs; their live checked properties may
 // differ from attributes in the serialized HTML.
 function learningStatusFixture(selected = [], {omit = [], duplicate = [], indeterminate = []} = {}) {
-  const ids = ['UNKNOWN', 'LEARNING', 'KNOWN', 'IGNORED'];
+  const ids = ['UNKNOWN', 'LEARNING', 'KNOWN', 'IGNORED', 'TRACKED', 'UNTRACKED', 'HAS_CARD', 'MISSING_CARD'];
   const controls = ids.filter(id => !omit.includes(id)).map(id => ({
     id, type:'checkbox', checked:selected.includes(id), indeterminate:indeterminate.includes(id),
     getAttribute:name=>name==='aria-label'?'ID:UiMultiSelect.checkbox.'+(ids.indexOf(id)+1)
@@ -34,7 +34,7 @@ function learningStatusFixture(selected = [], {omit = [], duplicate = [], indete
   }));
   for (const id of duplicate) controls.push({...controls.find(item=>item.id===id)});
   const filter = {querySelectorAll:selector => {
-    const match = /^input\[type="checkbox"\]\[id="([A-Z]+)"\]$/.exec(selector);
+    const match = /^input\[type="checkbox"\]\[id="([A-Z_]+)"\]$/.exec(selector);
     assert.ok(match, 'query is scoped to a specific learning-status input');
     return controls.filter(item=>item.id===match[1]);
   }};
@@ -42,6 +42,18 @@ function learningStatusFixture(selected = [], {omit = [], duplicate = [], indete
     assert.equal(selector,'.WordBrowserSortFilters');
     return [filter];
   }}};
+}
+
+// The actual Known Words summary has two headings, one numeric and one
+// descriptive. The fixture deliberately avoids the user's vocabulary/count.
+function knownSummaryFixture(groups) {
+  return {querySelectorAll:selector=>{
+    assert.equal(selector,'.WordBrowserSummary__countContainer.--known');
+    return groups.map(group=>({querySelectorAll:query=>{
+      assert.equal(query,'h3');
+      return group.map(textContent=>({textContent}));
+    }}));
+  }};
 }
 
 function virtualList(words,{position=240,viewportHeight=600,lazyMore=[]}={}){
@@ -120,6 +132,42 @@ async function scan(words,expected,options={}){
   assert.equal(api.knownFilterStillValid(null,null),true);
   assert.equal(api.knownFilterStillValid(null,true),true);
   console.log('PASS: filter-state changes invalidate the scan; manual fallback remains available');
+
+  for (const [value, expected] of [
+    ['0',0],['42',42],['1,234',1234],['1.234',1234],['1 234',1234],['1\u00a0234',1234],
+    ['1\u202f234',1234],["1'234",1234],['1’234',1234],['1,000,000',1000000]
+  ]) assert.equal(api.parseDisplayedCount(value),expected);
+  for (const value of ['', 'Known Words', '1.5', '1,23', '-1', '1,234.567', '1,000,001', '1k', '42 words'])
+    assert.equal(api.parseDisplayedCount(value),null);
+  console.log('PASS: plain and consistently grouped localized word counts parsed; malformed, truncated and out-of-range values rejected');
+
+  assert.equal(api.knownWordCount(knownSummaryFixture([['1,234','Known Words']])),1234);
+  assert.equal(api.knownWordCount(knownSummaryFixture([['0','Known Words']])),0);
+  assert.equal(api.knownWordCount(knownSummaryFixture([['Known Words','1 234']])),1234);
+  for (const groups of [[],[['—','Known Words']],[['12','34']],[['12','Known Words'],['34','Known Words']]])
+    assert.equal(api.knownWordCount(knownSummaryFixture(groups)),null);
+  console.log('PASS: exactly one numeric heading in exactly one Known Words summary required; missing and ambiguous summaries ignored');
+
+  assert.equal(api.additionalFiltersDetected(learningStatusFixture(['KNOWN']).root),false);
+  for (const status of ['TRACKED','UNTRACKED','HAS_CARD','MISSING_CARD'])
+    assert.equal(api.additionalFiltersDetected(learningStatusFixture(['KNOWN',status]).root),true);
+  assert.equal(api.additionalFiltersDetected(learningStatusFixture(['KNOWN'],{omit:['HAS_CARD']}).root),null);
+  assert.equal(api.additionalFiltersDetected(learningStatusFixture(['KNOWN','TRACKED'],{omit:['HAS_CARD']}).root),true);
+  assert.equal(api.suggestedExpectedCount(1234,true),null);
+  assert.equal(api.suggestedExpectedCount(1234,false),1234);
+  assert.equal(api.suggestedExpectedCount(1234,null),1234);
+  assert.equal(api.suggestedExpectedCount(null,false),null);
+  console.log('PASS: recognised additional filters suppress automatic totals; absent/uncertain markup falls back to editable guidance');
+
+  assert.equal(api.nextExpectedValue('',false,1234),'1234');
+  assert.equal(api.nextExpectedValue('1234',false,1250),'1250');
+  assert.equal(api.nextExpectedValue('1234',false,null),'');
+  assert.equal(api.nextExpectedValue('1234',false,0),'0');
+  assert.equal(api.nextExpectedValue('77',true,1234),'77');
+  assert.equal(api.nextExpectedValue('',true,1234),'');
+  assert.equal(api.nextExpectedValue('77',true,null),'77');
+  assert.equal(api.nextExpectedValue('77',false,1234),'1234');
+  console.log('PASS: automatic count updates, manual edits and deliberate blank values preserved, reset restores current Migaku count');
 
   const words=Array.from({length:120},(_,i)=>'単語'+String(i+1));
   const verified=await scan(words,120);

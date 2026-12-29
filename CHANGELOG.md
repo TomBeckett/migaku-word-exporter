@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.2 — 2026-12-29
+
+- Automatically fill the expected word count from the Word Browser’s Known Words summary when available.
+- Keep the count field editable, preserve manual changes and provide a **Use Migaku count** reset. Do not auto-fill if recognised additional Tracking or Card Status filters are selected.
+- Added count-parser, summary, filter and manual-override regression tests.
+
 ## 1.3.1 — 2026-12-29
 
 - Fixed Known-only filter detection by reading the current Word Browser Learning Status checkbox properties, rather than their generic accessibility labels.

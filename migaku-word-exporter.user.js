@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migaku Word Exporter
 // @namespace    migaku-export
-// @version      1.3.1
+// @version      1.3.2
 // @description  Export your filtered Migaku Word Browser vocabulary to a local UTF-8 text file.
 // @match        https://study.migaku.com/*
 // @run-at       document-idle
@@ -118,6 +118,49 @@
         return initialState === true ? currentState === true : currentState !== false;
     }
 
+    // The summary's --known container has a numeric heading and a separate
+    // "Known Words" heading. Never parse an unrelated count on the page.
+    function parseDisplayedCount(text) {
+        const value = String(text ?? '').trim();
+        if (!/^\d+$/.test(value) && !/^\d{1,3}([,. '\u00a0\u202f’])\d{3}(?:\1\d{3})*$/.test(value))
+            return null;
+        const count = Number(value.replace(/[^0-9]/g, ''));
+        return Number.isSafeInteger(count) && count <= 1000000 ? count : null;
+    }
+
+    function knownWordCount(root = document) {
+        const summaries = root.querySelectorAll('.WordBrowserSummary__countContainer.--known');
+        if (summaries.length !== 1) return null;
+        const numeric = [...summaries[0].querySelectorAll('h3')]
+            .map(heading => parseDisplayedCount(heading.textContent)).filter(count => count !== null);
+        return numeric.length === 1 ? numeric[0] : null;
+    }
+
+    // The displayed Known Words number is a total for the selected language,
+    // not necessarily the size of a list narrowed by other filters.
+    function additionalFiltersDetected(root = document) {
+        const filters = root.querySelectorAll('.WordBrowserSortFilters');
+        if (filters.length !== 1) return null;
+        let uncertain = false;
+        for (const id of ['TRACKED', 'UNTRACKED', 'HAS_CARD', 'MISSING_CARD']) {
+            const matches = filters[0].querySelectorAll('input[type="checkbox"][id="' + id + '"]');
+            if (matches.length !== 1 || typeof matches[0].checked !== 'boolean' || matches[0].indeterminate) {
+                uncertain = true;
+                continue;
+            }
+            if (matches[0].checked) return true;
+        }
+        return uncertain ? null : false;
+    }
+
+    function suggestedExpectedCount(count, additionalFilters) {
+        return additionalFilters === true ? null : count;
+    }
+
+    function nextExpectedValue(currentValue, manuallyEdited, suggestedCount) {
+        return manuallyEdited ? currentValue : (suggestedCount === null ? '' : String(suggestedCount));
+    }
+
     // A bounded, cancellable traversal. Wait for virtualised rows to update
     // after each move; allow extra time for lazy loading at the bottom.
     async function collectWords({wrapper, scroller, language, expected, cancelled, stillValid, progress}) {
@@ -207,6 +250,8 @@
         .good {color:#21764c}
         pre {background:#f6f5fa;border-radius:7px;padding:10px;overflow:auto;font-size:13px;white-space:pre-wrap;margin:10px 0 0}
         small {color:#6b6878;font-size:12px;font-weight:400}
+        .count-source {display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:-5px}
+        .count-source button {font-size:12px;min-height:24px;padding:3px 6px;background:transparent;color:var(--accent-2,#6759d1);white-space:nowrap}
     `;
     shadow.append(style);
     const launcher = document.createElement('button');
@@ -222,7 +267,8 @@
         <p>Choose the Known filter in Migaku before exporting. Keep this page and its filters unchanged until the scan finishes.</p>
         <label>Language code<input id="language" type="text" value="ja" maxlength="24" placeholder="ja, ko, es, zh-Hans"></label>
         <small>Japanese uses the original extraction method. Other languages are experimental; check the preview.</small>
-        <label>Expected word count <small>(optional)</small><input id="expected" type="number" min="1" max="1000000" step="1" placeholder="Known count shown by Migaku"></label>
+        <label>Expected word count <small>(optional)</small><input id="expected" type="number" min="0" max="1000000" step="1" placeholder="Known count shown by Migaku" aria-describedby="expectedHint"></label>
+        <div class="count-source"><small id="expectedHint" aria-live="polite"></small><button id="useMigakuCount" type="button" hidden>Use Migaku count</button></div>
         <label class="check"><input id="confirmed" type="checkbox"><span>I selected the correct language and Known filter.</span></label>
         <div class="actions"><button id="start" type="button" class="primary">Start export</button><button id="cancel" type="button" class="secondary" hidden>Cancel scan</button></div>
         <div id="status" class="status" role="status" aria-live="polite"></div>
@@ -232,7 +278,7 @@
     shadow.append(panel, launcher);
     const $ = id => shadow.getElementById(id);
     let scanning = false, cancelRequested = false, result = null, selectedLanguage = 'ja';
-    let lastKnownState;
+    let lastKnownState, expectedManuallyEdited = false;
 
     function showStatus(message, kind = '') {
         $('status').textContent = message;
@@ -244,6 +290,36 @@
         else if (state === false) showStatus('Select only Known in Migaku’s Filter menu. Clear Unknown, Learning and Ignored.', 'warning');
         else showStatus('Known filter could not be verified automatically. Confirm it before exporting.', 'warning');
     }
+    function syncExpectedCount() {
+        const count = knownWordCount();
+        const extraFilters = additionalFiltersDetected();
+        const suggested = suggestedExpectedCount(count, extraFilters);
+        const expected = $('expected');
+        const nextValue = nextExpectedValue(expected.value, expectedManuallyEdited, suggested);
+        if (nextValue !== expected.value) expected.value = nextValue;
+
+        let hint;
+        if (extraFilters === true) {
+            hint = 'Other filters are selected. Enter the filtered count manually if known.';
+        } else if (count === null) {
+            hint = 'Migaku’s Known Words total is unavailable. Enter it manually if known.';
+        } else if (expectedManuallyEdited) {
+            hint = 'Manual count. Migaku shows ' + count.toLocaleString() + ' known words.';
+        } else {
+            hint = 'Auto-filled from Migaku’s Known Words total.' + (extraFilters === null ? ' Check for additional filters.' : '');
+        }
+        if ($('expectedHint').textContent !== hint) $('expectedHint').textContent = hint;
+        $('useMigakuCount').hidden = !expectedManuallyEdited || suggested === null;
+    }
+    $('expected').addEventListener('input', () => {
+        expectedManuallyEdited = true;
+        syncExpectedCount();
+    });
+    $('useMigakuCount').onclick = () => {
+        expectedManuallyEdited = false;
+        syncExpectedCount();
+    };
+
     function clearResult() {
         result = null;
         $('download').hidden = true;
@@ -258,7 +334,10 @@
     launcher.onclick = () => {
         if (!panel.hidden) { closePanel(); return; }
         panel.hidden = false; launcher.setAttribute('aria-expanded','true');
-        if (!result) showFilterStatus(knownFilterState());
+        if (!result) {
+            showFilterStatus(knownFilterState());
+            syncExpectedCount();
+        }
         $('language').focus();
     };
     $('close').onclick = closePanel;
@@ -271,6 +350,7 @@
             if (!host.isConnected) document.body.append(host);
             if (!panel.hidden && !scanning && !result) {
                 const state = knownFilterState();
+                syncExpectedCount();
                 if (state !== lastKnownState) {
                     $('confirmed').checked = false;
                     showFilterStatus(state);
@@ -278,7 +358,9 @@
             }
         } else {
             cancelRequested = true; panel.hidden = true; launcher.setAttribute('aria-expanded','false');
-            $('confirmed').checked = false; clearResult(); host.remove();
+            $('confirmed').checked = false;
+            expectedManuallyEdited = false; $('expected').value = '';
+            clearResult(); host.remove();
         }
     }
     setInterval(syncPage, 250); syncPage();
@@ -294,10 +376,11 @@
         const language = $('language').value.trim();
         if (!validLanguage(language)) return showStatus('Enter a language code, e.g. ja, ko or es.', 'warning');
         if (!$('confirmed').checked) return showStatus('Confirm that the Known filter and language are selected.', 'warning');
+        syncExpectedCount();
         const rawExpected = $('expected').value.trim();
         const expected = rawExpected ? Number(rawExpected) : null;
-        if (expected !== null && (!Number.isSafeInteger(expected) || expected < 1 || expected > 1000000))
-            return showStatus('Enter a valid positive expected count, or leave it blank.', 'warning');
+        if (expected !== null && (!Number.isSafeInteger(expected) || expected < 0 || expected > 1000000))
+            return showStatus('Enter a valid non-negative expected count, or leave it blank.', 'warning');
         const candidates = [...document.querySelectorAll(WRAPPER)].filter(el =>
             el.isConnected && el.querySelector(ROW) && el.getBoundingClientRect().width > 0 &&
             getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden');
@@ -309,19 +392,19 @@
         const stillValid = () => isWordBrowser() && location.href === route &&
             document.contains(wrapper) && knownFilterStillValid(initialKnown, knownFilterState());
         scanning = true; cancelRequested = false; selectedLanguage = language;
-        for (const id of ['start','language','expected','confirmed']) $(id).disabled = true;
+        for (const id of ['start','language','expected','confirmed','useMigakuCount']) $(id).disabled = true;
         $('cancel').hidden = false; launcher.textContent = 'Exporting…';
         try {
             result = await collectWords({wrapper, scroller, language, expected, stillValid,
                 cancelled:() => cancelRequested, progress:n => {
                     launcher.textContent = 'Exporting (' + n + ')…';
-                    showStatus('Collected ' + n.toLocaleString() + ' unique words' + (expected ? ' / ' + expected.toLocaleString() + ' expected' : '') + '…');
+                    showStatus('Collected ' + n.toLocaleString() + ' unique words' + (expected !== null ? ' / ' + expected.toLocaleString() + ' expected' : '') + '…');
                 }});
             if (result.cancelled) {showStatus(result.reason + '. No file downloaded.', 'warning'); clearResult(); return;}
             if (!result.words.length) {showStatus('No words found. Check the filters and language.', 'warning');clearResult();return;}
             const count = result.words.length;
             if (result.verified) showStatus(count.toLocaleString() + ' unique words; matches the expected count. Check the preview before downloading.', 'good');
-            else showStatus(count.toLocaleString() + ' unique words' + (expected ? ' / ' + expected.toLocaleString() + ' expected' : '') +
+            else showStatus(count.toLocaleString() + ' unique words' + (expected !== null ? ' / ' + expected.toLocaleString() + ' expected' : '') +
                 '. ' + result.reason + '. Completeness is unverified; check the preview before downloading.', 'warning');
             $('preview').textContent = result.words.slice(0, 8).join('\n') + (count > 8 ? '\n…' : '');
             $('preview').hidden = false;
@@ -331,7 +414,7 @@
             clearResult(); showStatus('Export failed: ' + error.message, 'warning');
         } finally {
             scanning = false; $('cancel').hidden = true; launcher.textContent = 'Export Known Words';
-            for (const id of ['start','language','expected','confirmed']) $(id).disabled = false;
+            for (const id of ['start','language','expected','confirmed','useMigakuCount']) $(id).disabled = false;
             $('confirmed').checked = false;
         }
     };
